@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Biometric Scan Dashboard - Control Panel</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&family=JetBrains+Mono:wght@400;700&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        /* Estilos básicos para la terminal agregada */
+        .terminal-box {
+            background-color: #0a0a0a;
+            color: #00ff00;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.75rem;
+            padding: 10px;
+            border-radius: 4px;
+            height: 150px;
+            overflow-y: auto;
+            border: 1px solid #333;
+            margin-top: 15px;
+        }
+
+        .log-time {
+            color: #888;
+            margin-right: 5px;
+        }
+
+        .success {
+            color: #00ff00;
+        }
+
+        .warning {
+            color: #ffaa00;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="glow-bg"></div>
+    <div class="dashboard-container">
+
+        <header class="dashboard-header">
+            <div class="header-logo">
+                <i class="fa-solid fa-microchip logo-icon"></i>
+                <div class="logo-text">
+                    <h1>SISTEMA DE DETECCIÓN BIOMÉTRICA</h1>
+                    <span class="version">INTERFACE SECURE v1.0.4</span>
+                </div>
+            </div>
+
+            <div class="header-status">
+                <div class="status-pill sys-online">
+                    <span class="ping-dot"></span>
+                    <span>SISTEMA ONLINE</span>
+                </div>
+                {% if model_loaded %}
+                <div class="status-pill model-ok">
+                    <i class="fa-solid fa-brain"></i>
+                    <span>TFLITE ACTIVO</span>
+                </div>
+                {% else %}
+                <div class="status-pill model-warning">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                    <span>MODO SIMULACIÓN</span>
+                </div>
+                {% endif %}
+            </div>
+        </header>
+
+        <main class="dashboard-main">
+
+            <section class="video-section">
+                <div class="video-card">
+                    <div class="card-header">
+                        <div class="dot-red" id="camera-dot"
+                            style="background-color: var(--warning-color); box-shadow: 0 0 8px var(--warning-glow);">
+                        </div>
+                        <span class="feed-title">SEÑAL EN VIVO - WEBCAM PRIMARY</span>
+                        <div class="header-actions">
+                            <button id="btn-toggle-camera" class="btn-toggle-cam inactive">
+                                <i class="fa-solid fa-video"></i> Activar Cámara
+                            </button>
+                            <span class="feed-resolution">640x480 | 30 FPS</span>
+                        </div>
+                    </div>
+
+                    <div class="video-container">
+                        <video id="webcam-video" autoplay playsinline style="display: none;"></video>
+                        <img id="processed-feed" src="/standby_image" alt="Biometric Scan Stream">
+
+                        <div class="hud-corners">
+                            <div class="corner top-left"></div>
+                            <div class="corner top-right"></div>
+                            <div class="corner bottom-left"></div>
+                            <div class="corner bottom-right"></div>
+                        </div>
+                        <div class="hud-crosshair"></div>
+                        <div class="hud-scanner-bar"></div>
+                        <div class="hud-grid-overlay"></div>
+                    </div>
+                </div>
+            </section>
+
+            <aside class="sidebar-section">
+
+                <div class="sidebar-card">
+                    <h3><i class="fa-solid fa-chart-simple icon-accent"></i> Parámetros de Inferencia</h3>
+                    <ul class="stats-list">
+                        <li>
+                            <span class="stat-label">Motor Visual</span>
+                            <span class="stat-value">OpenCV Python</span>
+                        </li>
+                        <li>
+                            <span class="stat-label">Estado de Cámara</span>
+                            <span class="stat-value text-green" id="camera-status-text"
+                                style="color: var(--warning-color);">Desactivado</span>
+                        </li>
+                    </ul>
+
+                    <div id="terminal" class="terminal-box"></div>
+                </div>
+
+            </aside>
+        </main>
+    </div>
+
+    <script>
+        const terminal = document.getElementById('terminal'); // Ahora sí existe
+        const btnToggleCamera = document.getElementById('btn-toggle-camera');
+        const cameraDot = document.getElementById('camera-dot');
+        const cameraStatusText = document.getElementById('camera-status-text');
+        const imgFeed = document.getElementById('processed-feed');
+        const video = document.getElementById('webcam-video');
+
+        let cameraActive = false;
+        let localStream = null;
+        let detectionInterval = null;
+
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+
+        const logs = [
+            "SYS: Escaneando cuadrantes visuales...",
+            "SYS: Latencia del canal de procesamiento: 12ms",
+            "SYS: Transmisión AJAX activa y estable."
+        ];
+
+        function addLog() {
+            const time = new Date();
+            const timeStr = time.toTimeString().split(' ')[0];
+            const randomLog = logs[Math.floor(Math.random() * logs.length)];
+
+            const logLine = document.createElement('div');
+            logLine.innerHTML = `<span class="log-time">[${timeStr}]</span> ${randomLog}`;
+
+            terminal.appendChild(logLine);
+            terminal.scrollTop = terminal.scrollHeight;
+
+            while (terminal.childElementCount > 15) {
+                terminal.removeChild(terminal.firstChild);
+            }
+        }
+
+        function logSystem(msg, type = "") {
+            const timeStr = new Date().toTimeString().split(' ')[0];
+            const logLine = document.createElement('div');
+            if (type) logLine.classList.add(type);
+            logLine.innerHTML = `<span class="log-time">[${timeStr}]</span> ${msg}`;
+            terminal.appendChild(logLine);
+            terminal.scrollTop = terminal.scrollHeight;
+        }
+
+        setInterval(addLog, 15000);
+
+        btnToggleCamera.addEventListener('click', () => {
+            if (!cameraActive) {
+                logSystem("USER: Solicitando acceso a la cámara...");
+
+                navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+                    .then(stream => {
+                        localStream = stream;
+                        video.srcObject = stream;
+
+                        video.play().then(() => {
+                            cameraActive = true;
+                            btnToggleCamera.innerHTML = '<i class="fa-solid fa-video-slash"></i> Desactivar Cámara';
+                            btnToggleCamera.classList.remove('inactive');
+                            cameraDot.style.backgroundColor = 'red';
+                            cameraStatusText.innerText = 'Activo';
+                            cameraStatusText.style.color = 'green';
+                            logSystem("SYS: Cámara iniciada.", "success");
+                            startFrameTransmission();
+                        });
+                    })
+                    .catch(err => {
+                        console.error(err);
+                        logSystem("ERR: Acceso denegado.", "warning");
+                        alert("Error al iniciar cámara. Usa localhost y otorga permisos.");
+                    });
+            } else {
+                stopCamera();
+            }
+        });
+
+        function stopCamera() {
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+            }
+            if (detectionInterval) {
+                clearInterval(detectionInterval);
+                detectionInterval = null;
+            }
+            video.srcObject = null;
+            cameraActive = false;
+
+            btnToggleCamera.innerHTML = '<i class="fa-solid fa-video"></i> Activar Cámara';
+            btnToggleCamera.classList.add('inactive');
+            cameraDot.style.backgroundColor = 'orange';
+            cameraStatusText.innerText = 'Desactivado';
+            cameraStatusText.style.color = 'orange';
+        }
+
+        function startFrameTransmission() {
+            canvas.width = 640;
+            canvas.height = 480;
+
+            detectionInterval = setInterval(() => {
+                if (!cameraActive) return;
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                canvas.toBlob(blob => {
+                    if (!blob || !cameraActive) return;
+
+                    const formData = new FormData();
+                    formData.append('image', blob, 'frame.jpg');
+
+                    fetch('/process_frame_upload', {
+                        method: 'POST',
+                        body: formData
+                    })
+                        .then(response => response.json())
+                        .then(data => {
+                            if (data.success && cameraActive) {
+                                imgFeed.src = 'data:image/jpeg;base64,' + data.image;
+                            }
+                        })
+                        .catch(err => console.error(err));
+                }, 'image/jpeg', 0.8);
+            }, 100);
+        }
+    </script>
+</body>
+
+</html>

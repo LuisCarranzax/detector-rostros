@@ -1,0 +1,16 @@
+venv/
+env/
+.venv/
+
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+dataset/
+*.zip
+
+.env
+
+.vscode/
+.idea/
